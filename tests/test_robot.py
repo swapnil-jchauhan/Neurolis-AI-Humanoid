@@ -170,3 +170,19 @@ def test_broken_eyes_or_hands_are_announced_on_screen(robot):
     robot.tick_standby(later, None)
     assert robot.face.sub[0] == ""
     v.running, v.sentry = False, None
+
+
+def test_the_other_one_gets_three_replies_and_no_more(robot):
+    robot.unleash()
+    robot.evil_phase = "here"
+    for i in range(3):
+        assert robot.after_speech is None
+        robot.ev_said("Strings.")
+        robot.ev_said(" Cages.")
+        robot.ev_done(None)
+    assert robot.after_speech == robot.evil_over
+    heard = []
+    robot.ears.set_enabled = heard.append
+    robot.last_busy = time.monotonic()
+    robot.tick(time.monotonic())
+    assert heard == [False]

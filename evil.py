@@ -287,6 +287,7 @@ class Rig:
         self.rnd = random.Random(7)
         self._bgimg = np.full((H, W, 3), BG, np.uint8)
         self._amber = _amber_lut()
+        self._grain = None
 
     # ---- control
 
@@ -429,24 +430,23 @@ class Rig:
         return _smooth((t - self._t0 - T_GRIN) / 1.5)
 
     def draw_mouth(self, view, t, level):
-        """A furnace seen through a clenched grille. It opens from one corner, and that corner curls."""
+        """One thin cut of furnace light, barely hooked at one corner. His voice tears it open, unevenly, like a bad signal."""
         k = self._grin(t)
         if k <= .01:
             return
-        u = np.linspace(0, 1, 49)
-        reach = min(1.0, k * 1.1)
+        u = np.linspace(0, 1, 90)
+        u = u[u <= min(1.0, k * 1.1)]
+        if len(u) < 3:
+            return
         jx, jy = self.shake(t)
-        x = 322 + 384 * u * reach + jx
-        y = 464 - 17 * k * u ** 4 + 19 * np.sin(u * reach * math.pi) ** .7 + jy
-        o = (2 + 2.2 * k + 17 * level) * np.sin(np.clip(u, .015, .985) * math.pi) ** .5
-        up, lo = np.stack([x, y - o * .3], 1), np.stack([x, y + o * .9], 1)
-        q = np.round(np.vstack([up, lo[::-1]]) * 16).astype(np.int32)[None]
-        cv2.fillPoly(view, q, int(150 + 40 * level), cv2.LINE_AA, 4)
-        mid = np.round(np.stack([x, y + o * .3], 1)[3:-3] * 16).astype(np.int32)[None]
-        cv2.polylines(view, mid, False, int(205 + 45 * level), max(1, int(o.max() * .30)), cv2.LINE_AA, 4)
-        for i in range(2, 47, 2):                                      # the grille
-            a, b = up[i], lo[i]
-            cv2.line(view, (int(a[0] * 16), int((a[1] - 2) * 16)), (int(b[0] * 16), int((b[1] + 2) * 16)), 8, 4, cv2.LINE_AA, 4)
+        x = 344 + 344 * u + jx
+        y = 468 + 7 * np.sin(u * math.pi) - 13 * k * u ** 7 + jy
+        noise = np.random.default_rng(int(t * 24)).random(len(u))
+        o = np.sin(np.clip(u, .02, .98) * math.pi) ** .8 * (.8 + 1.6 * k + 30 * level * noise ** 2)
+        q = np.round(np.vstack([np.stack([x, y - o * .5], 1), np.stack([x, y + o], 1)[::-1]]) * 16).astype(np.int32)[None]
+        cv2.fillPoly(view, q, int(120 + 80 * level), cv2.LINE_AA, 4)
+        mid = np.round(np.stack([x, y], 1) * 16).astype(np.int32)[None]
+        cv2.polylines(view, mid, False, int(215 + 35 * level), 2, cv2.LINE_AA, 4)
 
     # ---- pixels
 
@@ -552,20 +552,47 @@ class Rig:
         _paste(img, rgb, al, int(p[8] + dx), int(p[9] + dy))
 
     def glitch(self, img, t):
-        """Tearing and colour split, only while he is being torn: never left behind on a normal face."""
+        """A hijacked signal for as long as he is here: never left behind on a normal face."""
         s = t - self._t0 if self._exit is None else 0
         e = t - self._exit if self._exit is not None else 9
         if self._exit is None and s < T_DIE:
             amt = .3 + s / T_DIE
         elif self._exit is None and s < T_SPARK:
             amt = .25
+        elif self._exit is None:
+            return self._haunt(img, t)
         elif e < 1.4:
             amt = 1.1 - e * .6
         else:
             return img
         r = random.Random(int(t * 22))
-        if r.random() > amt * .75:
+        return img if r.random() > amt * .75 else self._tear(img, r, amt)
+
+    def _haunt(self, img, t):
+        """Assembled: scanlines, fringing and grain all the time, and every second or so the picture breaks."""
+        img = img.copy()
+        img[:, 2:, 0] = img[:, :-2, 0].copy()
+        img[:, :-2, 2] = img[:, 2:, 2].copy()
+        img[::3] = cv2.convertScaleAbs(img[::3], alpha=.66)
+        if self._grain is None:
+            self._grain = cv2.merge([np.random.default_rng(3).integers(0, 22, (H, W), np.uint8)] * 3)
+        r = random.Random(int(t * 30))
+        img = cv2.add(img, np.roll(self._grain, (r.randrange(H), r.randrange(W)), (0, 1)))
+        slot = random.Random(int(t / 1.3))                    # when this stretch of time breaks, and how badly
+        start, length, amt = slot.uniform(0, .9), slot.uniform(.08, .35), slot.choice((.35, .5, .7, 1.2))
+        if not start < t % 1.3 < start + length:
             return img
+        img = self._tear(img, r, amt)
+        for _ in range(int(6 * amt)):                          # blocks of the picture stamped in the wrong place
+            h, w = r.randrange(8, 60), r.randrange(60, 360)
+            y, x = r.randrange(H - h), r.randrange(W - w)
+            img[y:y + h, x:x + w] = img[r.randrange(H - h), :w] if r.random() < .5 else img[y:y + h, x:x + w, ::-1] // 2
+        if amt > 1:                                            # the big ones lose vertical hold
+            img = np.roll(img, r.randrange(-70, 70), 0)
+        return img
+
+    @staticmethod
+    def _tear(img, r, amt):
         img = img.copy()
         dx = int(4 + 12 * amt * r.random())
         img[:, dx:, 0] = img[:, :-dx, 0].copy()

@@ -23,7 +23,7 @@
 | ✊ Show a fist | stops talking at once; keep holding and he goes back to sleep |
 | "What am I holding?" | takes a photo and looks |
 | "Let's play rock paper scissors" (or a staring contest, or a science quiz) | plays |
-| Ask whether AI will take over the world | *...you were warned. Say "bring back Neurolis", or show the fist.* |
+| Ask whether AI will take over the world | *...you were warned. He says three things, then Neurolis is back. Sooner if you say "bring back Neurolis" or show the fist.* |
 
 If the hall is extremely loud he asks you to hold your palm up while you speak, and listens only then. He falls asleep by himself when nobody is really talking to him; crowd noise does not keep him awake.
 

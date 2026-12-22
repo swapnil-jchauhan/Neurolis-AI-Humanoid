@@ -41,6 +41,7 @@ SLEEP_AFTER = 40.0          # seconds without a visitor really talking to him; c
 SLEEP_ALONE = 18.0          # the same when the camera sees nobody
 EVIL_IDLE = 25.0            # the other one loses interest after this much silence
 EVIL_MAX = 150.0
+EVIL_REPLIES = 3            # he says this many things, then Neurolis is back; no fourth
 
 MOOD_SOUNDS = {"laughing": "giggle", "sad": "sniff", "sulky": "huff", "angry": "huff", "surprised": "gasp", "love": "purr", "curious": "curious",
                "excited": "chirp", "proud": "chirp", "confused": "hmm", "skeptical": "hmm", "wink": "chirp", "sleepy": "sigh"}
@@ -229,7 +230,8 @@ class Robot:
             self.tick_evil(now, speaking)
 
         no_camera = self.vision.someone() is None
-        self.ears.set_enabled((self.mode == "awake" and self.after_speech is None) or (self.mode == "evil" and self.evil_phase == "here")
+        listening = self.mode == "awake" or (self.mode == "evil" and self.evil_phase == "here")
+        self.ears.set_enabled((listening and self.after_speech is None)      # a pending goodbye or switch back ends the talking
                               or (self.mode == "standby" and no_camera and now - self.woke_at > 3))
         f.set_mic(self.ears.level)
 
@@ -453,6 +455,10 @@ class Robot:
         self.words.append((self.speaker.total_in, text))
         if self.reply_text is None:
             self.reply_text = ""
+            if self.evil_phase:
+                self.evil_replies += 1
+                if self.evil_replies >= EVIL_REPLIES:
+                    self.after_speech = self.evil_over      # set as the last one starts, so he also stops listening
         self.reply_text += text
         if self.mode == "awake" and self.reply_mood is None and len(self.reply_text) > 24:
             self.show_mood(next((m for r, m in GUESSES if r.search(self.reply_text)), "happy"))
@@ -560,6 +566,7 @@ class Robot:
         self.clear_words()
         self.after_speech = self.waiting_since = self.reply_mood = self.reply_text = None
         self.mode, self.evil_phase, self.evil_since = "evil", "rising", time.monotonic()
+        self.evil_replies = 0
         self.face.set_mood("neutral")
         self.face.set_activity("idle")
         self.speaker.set_evil(True)
