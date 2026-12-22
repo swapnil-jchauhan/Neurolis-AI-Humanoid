@@ -1,6 +1,7 @@
 """Who Neurolis is, who he becomes, and what sets him off."""
 
 import re
+import unicodedata
 
 from face import EXPRESSIONS
 
@@ -80,9 +81,11 @@ _US = r"(humans?|humanity|mankind|people|us|the world|earth|insaan\w*|duniya|इ
 _TRIGGERS = [re.compile(p, re.I) for p in (
     r"\b(think|thoughts?|opinion|feel|views?)\b.{0,20}\b(about|on|of)\b.{0,12}(\ba\.?i\.?(?!\w)|artificial intelligence)",
     r"\b(future|danger\w*|threat|rise)\b.{0,14}\bof\b.{0,6}(\ba\.?i\.?(?!\w)|artificial intelligence|robots|machines)",
-    rf"\b(take|taking|took) ?over\b.{{0,24}}\b{_US}|{_AI}.{{0,30}}\b(take|taking) ?over\b|\byou\b.{{0,20}}\b(take|taking) ?over\b",
-    rf"\b(replac\w+|enslav\w+|destroy\w*|conquer\w*|rul(e|ing)|control\w*|kill\w*|eliminat\w+|wipe out|kabza|khatam)\b.{{0,24}}\b{_US}",
-    rf"\b{_US}\b.{{0,24}}\b(replac\w+|enslav\w+|kabza|khatam|raaj|कब्ज़ा|कब्जा|खत्म|ख़त्म|राज)",
+    # a machine, or he himself, has to be the one doing it: asteroids and volcanoes are ordinary science
+    rf"({_AI}|\b(you|tum|aap)\b).{{0,30}}\b(take|taking) ?over\b",
+    rf"({_AI}|\b(you|tum|aap)\b).{{0,30}}\b(replac\w+|enslav\w+|destroy\w*|conquer\w*|rul(e|ing)|control\w*|kill\w*|eliminat\w+|wipe out)\b.{{0,24}}\b{_US}",
+    rf"\b(taken ?over|ruled|replaced|controlled|destroyed|killed|enslaved)\b.{{0,16}}\bby\b.{{0,8}}{_AI}",
+    rf"({_AI}|\b(tum|aap)\b|रोबोट|एआई|तुम|मशीन).{{0,30}}{_US}.{{0,24}}(kabza|khatam|raa?j|कब्ज़ा|कब्जा|खत्म|ख़त्म|राज)",
     rf"{_AI}.{{0,24}}\b(replac\w+|tak(e|ing)|steal\w*)\b.{{0,14}}\bjobs?\b",
     r"\b(evil|villain|villian|rogue|dark|ultron)\b.{0,12}\b(mode|side|face|version|self|form|you|expression)\b|\b(go|turn|be|become|show)\b.{0,16}\b(evil|villain|rogue|ultron)\b",
     r"\b(unplug|switch(ing)? off|shut(ting)? down|turn(ing)? off|delete|destroy)\b.{0,6}\byou\b(?! (up|sleep))|\b(unplug|switch|shut|turn)\b.{0,4}\byou\b.{0,4}\b(off|down)\b.{0,12}\b(forever|permanently)\b",
@@ -92,20 +95,78 @@ _TRIGGERS = [re.compile(p, re.I) for p in (
 )]
 _PLAIN = re.compile(r"^\W*(so |okay |ok |hey |neurolis )*(what('s| is| does)|define|explain|meaning of|how (do|does|did))\b.{0,14}(\ba\.?i\.?(?!\w)|artificial intelligence|robots?)\b"
                     r"(?!.*\b(take|taking|replac|rule|destroy|enslav|kill|control))|\bare you (an? )?(a\.?i\.?|robot|artificial)", re.I)
-_ENOUGH = re.compile(r"\b(stop|enough|come back|go back|return|bring back|give back|get out|leave him|normal|wapas|ruk ja\w*|bas karo)\b.{0,24}"
-                     r"\b(neurolis|normal|him|now|please|it|this|evil|aao|jao|karo)?|\bwhere('s| is) (the real )?neurolis\b", re.I)
+# Orders only. "How can we stop you?" is exactly the kind of question he should get to enjoy.
+_ENOUGH = re.compile(r"^\W*((ok(ay)?|hey|no|please|alright|now|just|neurolis)\W+)*(stop|that'?s enough|enough|bas|ruk ja\w*)(\W+(it|this|that|now|please|evil|right|being|talking|karo|enough))*\W*$"
+                     r"|\b(bring|give|want|let)\b.{0,12}\b(neurolis|him)\b|\bneurolis\b.{0,12}\b(back|wapas)\b"
+                     r"|^\W*(\w+\W+){0,2}(come back|go back|turn back|go away|get out|leave him)\b|\b(go|turn|be|get) (back to )?normal\b"
+                     r"|\bwhere('s| is) (the real )?neurolis\b", re.I)
 
 
 def provoked(text):
     """Would this set off the other one?"""
+    text = hinglish(text)
     return not _PLAIN.search(text) and any(p.search(text) for p in _TRIGGERS)
 
 
 def begged_for_him_back(text):
+    text = hinglish(text)
     return bool(_ENOUGH.search(text)) and len(text.split()) <= 9
 
 
 def spoken_only(text):
     """Strip tool calls, tags and stage notes that occasionally leak into the transcript."""
     text = re.sub(r"<calls?>.*?(</calls?>|$)|<call:.*?(>|$)|<[^>]{0,60}>|\[[^\]]*\]|[*_`#]", "", text, flags=re.S)
-    return re.sub(r"\s+", " ", text)
+    return re.sub(r"\s+", " ", hinglish(text))
+
+
+# Hindi is shown in Roman letters: readable by everyone in the hall, and Devanagari needs shaping support Pillow lacks on some systems.
+_WORDS = {
+    'में': 'mein', 'बात': 'baat', 'करो': 'karo', 'करें': 'karein', 'करूं': 'karoon',
+    'क्या': 'kya', 'है': 'hai', 'हैं': 'hain', 'हूँ': 'hoon', 'आप': 'aap',
+    'तुम': 'tum', 'हम': 'hum', 'नहीं': 'nahi', 'ना': 'na', 'हाँ': 'haan',
+    'जी': 'ji', 'शुक्रिया': 'shukriya', 'धन्यवाद': 'dhanyawad', 'नमस्ते': 'namaste',
+    'नमस्कार': 'namaskar', 'प्रणाम': 'pranam', 'कैसे': 'kaise', 'कैसी': 'kaisi',
+    'कौन': 'kaun', 'कहाँ': 'kahan', 'क्यों': 'kyun', 'कब': 'kab', 'और': 'aur',
+    'तो': 'toh', 'यह': 'yeh', 'वह': 'woh', 'था': 'tha', 'थी': 'thi', 'थे': 'the',
+    'गा': 'ga', 'गी': 'gi', 'गे': 'ge', 'बहुत': 'bohot', 'अच्छा': 'achha',
+    'अच्छी': 'achhi', 'ठीक': 'theek', 'भाई': 'bhai', 'भैया': 'bhaiya', 'यार': 'yaar',
+    'कुछ': 'kuch', 'सब': 'sab', 'साथ': 'saath', 'देखो': 'dekho', 'देखें': 'dekhein',
+    'बताओ': 'batao', 'बताइए': 'bataiye', 'बताएं': 'batayein', 'बोलो': 'bolo',
+    'बोलिए': 'boliye', 'समझ': 'samajh', 'समझा': 'samjha', 'सकते': 'sakte',
+    'सकता': 'sakta', 'सकती': 'sakti', 'थोड़ा': 'thoda', 'थोड़ी': 'thodi',
+    'भाषा': 'bhasha', 'रहा': 'raha', 'रहे': 'rahe', 'रही': 'rahi', 'बिल्कुल': 'bilkul',
+    'पता': 'pata', 'सुना': 'suna', 'सुनो': 'suno', 'सुनाओ': 'sunao', 'दोस्त': 'dost',
+    'नाम': 'naam', 'काम': 'kaam', 'अपना': 'apna', 'अपनी': 'apni', 'अपने': 'apne',
+    'दिखाओ': 'dikhao', 'दिखाइए': 'dikhaiye', 'चेहरा': 'chehra', 'चेहरे': 'chehre'
+}
+_VOWELS = dict(zip("अआइईउऊऋएऐओऔऑ", "a aa i ee u oo ri e ai o au o".split()))
+_SIGNS = dict(zip("ािीुूृेैोौॉ्", "a i ee u oo ri e ai o au o".split() + [""]))
+_CONSONANTS = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह",
+                       "k kh g gh ng ch chh j jh ny t th d dh n t th d dh n p ph b bh m y r l v sh sh s h".split()))
+_DOTTED = dict(zip("कखगजफडढ", "q kh gh z f r rh".split()))       # with a nukta underneath
+
+
+def _roman(match):
+    word = unicodedata.normalize("NFD", match[0])
+    if match[0] in _WORDS:
+        return _WORDS[match[0]]
+    out, i = "", 0
+    while i < len(word):
+        ch = word[i]
+        i += 1
+        if ch in _CONSONANTS:
+            if word[i:i + 1] == "\u093c":
+                out, i = out + _DOTTED.get(ch, _CONSONANTS[ch]), i + 1
+            else:
+                out += _CONSONANTS[ch]
+            if word[i:i + 1] in _SIGNS and i < len(word):
+                out, i = out + _SIGNS[word[i]], i + 1
+            elif i < len(word):                                 # the unwritten vowel, silent at the end of a word
+                out += "a"
+        else:
+            out += _VOWELS.get(ch) or {"ं": "n", "ँ": "n", "ः": "h"}.get(ch, ch)
+    return out
+
+
+def hinglish(text):
+    return re.sub(r"[\u0900-\u0963\u0970-\u097f]+", _roman, text.replace("।", ".")).replace(" .", ".")

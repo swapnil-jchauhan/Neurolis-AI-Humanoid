@@ -9,6 +9,7 @@ e toggles the other one, d shows telemetry, escape quits.
 """
 
 import argparse
+import json
 import os
 import queue
 import random
@@ -23,7 +24,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 import persona
-from audio_frontend import audio_rms, format_input_devices, load_mic_config, save_mic_config, set_hardware_gain
+from audio_frontend import CONFIG_FILE, audio_rms, format_input_devices, load_mic_config, save_mic_config, set_hardware_gain
 from ears import Ears, Mic
 from face import FaceUI
 from live_brain import Brain
@@ -362,7 +363,11 @@ class Robot:
 
     def remember_voice_level(self):
         """Keep the learned loudness of speech on this microphone for next time."""
-        ref, cfg = round(self.ears.ep.speech_ref, 1), load_mic_config()
+        ref = round(self.ears.ep.speech_ref, 1)
+        try:
+            cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
         old = float(cfg.get("speech_level_ref") or 0)
         if ref and abs(ref - old) > .15 * max(old, 1):
             save_mic_config({**cfg, "speech_level_ref": ref})
@@ -487,6 +492,7 @@ class Robot:
             self.face.set_mood("curious" if self.mode == "awake" else "evil", 1.5)
             self.speaker.play("snap", .7)
             photo = self.vision.jpeg()
+            self.fist_after = time.monotonic() + 6              # a hand gripping something is not a fist
             reply("This is what your camera sees right now. React to it out loud." if photo else "Your camera is unplugged. Admit that you cannot see.", False, photo)
         elif name == "stay_quiet":
             reply("ok", True)

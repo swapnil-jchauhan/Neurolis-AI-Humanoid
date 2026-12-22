@@ -275,7 +275,8 @@ class GestureSentry:
         try:
             lab = cv2.cvtColor(small_frame, cv2.COLOR_BGR2LAB)
             l_ch, a_ch, b_ch = cv2.split(lab)
-            l_norm = self._clahe.apply(l_ch)
+            with self._use:
+                l_norm = self._clahe.apply(l_ch)
             enhanced_lab = cv2.merge((l_norm, a_ch, b_ch))
             enhanced_bgr = cv2.cvtColor(enhanced_lab, cv2.COLOR_LAB2BGR)
             rgb_frame = cv2.cvtColor(enhanced_bgr, cv2.COLOR_BGR2RGB)
@@ -335,8 +336,9 @@ class GestureSentry:
         # Open Palm: Neural category with >=3 extended fingers OR strict palm geometry (4 extended, 0 curled)
         is_palm = (cat_palm and ext_count >= 3) or is_palm_geom
 
-        # Closed Fist: Neural category OR geometric knuckle-curl (>=3 fingers curled into palm, <=1 extended)
-        is_fist = cat_fist or is_fist_geom
+        # Closed Fist: neural category only
+        # Geometry alone is not enough: fingers curl the same way around a phone or a bottle being shown to him
+        is_fist = cat_fist
 
         if is_palm and not is_fist:
             detected = "OPEN_PALM"

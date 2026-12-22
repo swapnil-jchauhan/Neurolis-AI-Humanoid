@@ -20,8 +20,9 @@ def voices():
     piper = pytest.importorskip("piper_tts")
     v = piper.PiperVoice.load(str(ROOT / "assets/piper/en_US-lessac-low.onnx"))
     out = []
+    still = piper.SynthesisConfig(noise_scale=0, noise_w_scale=0)          # the same voices on every run
     for line in LINES:
-        x = np.concatenate([c.audio_float_array for c in v.synthesize(line)]).astype(np.float32)
+        x = np.concatenate([c.audio_float_array for c in v.synthesize(line, still)]).astype(np.float32)
         out.append(x / np.sqrt(np.mean(x[np.abs(x) > .01] ** 2)))
     return out
 
@@ -159,3 +160,31 @@ def test_speaker_clock_follows_playback():
     assert s.pull(480).any() and s.total_out == 480
     s.flush()
     assert s.total_out == s.total_in and not s.pull(480).any()
+
+
+@pytest.mark.parametrize("name", ["hum", "giggle", "purr", "hmm", "curious", "sigh", "sniff", "win", "wake", "yawn"])
+def test_his_own_noises_are_not_a_visitor(name):
+    from sounds import sfx
+    x = np.interp(np.arange(0, len(sfx(name)), 1.5), np.arange(len(sfx(name))), sfx(name))
+    room = np.random.default_rng(2).normal(0, 20, 16000 * 5).astype(np.float32)
+    room[32000:32000 + len(x)] += (x * 32768 * .35)[:len(room) - 32000]
+
+    class Noises(Talking):
+        speaking = False
+        def rms(self, t):
+            i = int((t - 2) * 16000)
+            return float(np.sqrt(np.mean(x[i:i + 480] ** 2))) if 0 <= i < len(x) - 480 else 0.0
+    log, _ = listen(room, face=True, speaker=Noises(x))
+    assert log.ev == [], log.ev
+
+
+@pytest.mark.parametrize("n,rms", [(2, 500), (4, 900), (14, 500)])
+def test_without_a_camera_the_crowd_still_does_not_reach_him(voices, n, rms):
+    log, _ = listen(crowd(voices, 60, rms, n=n, seed=n), face=None)
+    assert log.count("end") <= 1, log.ev
+
+
+def test_without_a_camera_a_near_voice_does(voices):
+    a = add(crowd(voices, 20, 300, seed=3), voices[0], 9, 2200)
+    log, _ = listen(a, face=None)
+    assert any(k == "start" and 8 < t < 11 for t, k in log.ev), log.ev

@@ -160,8 +160,16 @@ class Ears:
         return self.extreme and not self.sent
 
     def _someone_there(self):
-        f = self.face()                 # True / False, or None when there is no working camera
-        return f is None or f
+        """True / False, or None when there is no working camera to ask."""
+        return self.face()
+
+    def _convincing(self):
+        """Enough voice, near enough, to bother the brain with. Without a camera the voice alone has to prove itself."""
+        ep, blind = self.ep, self._someone_there() is None
+        if ep.voiced_count < (self.CONFIRM_LOUD if ep.recording_loud or blind else self.CONFIRM):
+            return False
+        near = (.8 if ep.is_loud else .4) * ep.speech_ref
+        return not blind or float(np.percentile(ep.voiced_rms_raw or [0], 90)) >= near
 
     def set_enabled(self, on):
         if on == self.enabled:
@@ -181,8 +189,11 @@ class Ears:
 
     def feed(self, frame, t=None):
         t = self.clock() if t is None else t
-        speaking = self.speaker.speaking
-        if speaking:
+        # His chirps and hums come back through the microphone just like his voice does.
+        speaking = self.speaker.speaking or self.speaker.loudest(t - .35, t + .1) > .004
+        if self.sent:
+            self.was_speaking = False
+        elif speaking:
             self.was_speaking = True
         elif self.was_speaking:                     # let the room's echo of him die before trusting the microphone
             self.was_speaking = False
@@ -205,7 +216,7 @@ class Ears:
             return
 
         # In a loud room nobody in front of the camera means it is the crowd, however speech-like it sounds.
-        allowed = self.ep.state == Endpointer.STATE_RECORDING or not self.ep.is_loud or (self._someone_there() and not self.extreme)
+        allowed = self.ep.state == Endpointer.STATE_RECORDING or not self.ep.is_loud or (self._someone_there() is not False and not self.extreme)
         event = self.ep.feed(frame, monitor_only=not allowed)
         self.level = min(1.0, self.ep.live_rms / max(200.0, .8 * (self.ep.speech_ref or 550))) if self.ep.live_vad else 0.0
         if event == "ABORT":
@@ -219,7 +230,7 @@ class Ears:
         elif self.ep.state == Endpointer.STATE_RECORDING:
             if self.sent:
                 self.out.audio(frame)
-            elif self.ep.voiced_count >= (self.CONFIRM_LOUD if self.ep.recording_loud else self.CONFIRM):
+            elif self._convincing():
                 self.sent = True
                 self.out.start(np.concatenate(self.ep.frames))
 
@@ -247,7 +258,7 @@ class Ears:
         self.level = 0.0
         if out > 250:
             self.echo.append(band / out)
-        if not self.enabled or len(self.echo) < 50 or self.extreme or not self._someone_there():
+        if not self.enabled or len(self.echo) < 50 or self.extreme or self._someone_there() is False:
             return                                  # not sure what his own echo sounds like yet: fist only
         expect = float(np.percentile(self.echo, 75)) * out
         near = band > 2.0 * expect + 2.0 * self.ep.live_floor_raw and band > .35 * (self.ep.speech_ref or 550)
