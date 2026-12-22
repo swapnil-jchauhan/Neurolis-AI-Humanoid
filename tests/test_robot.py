@@ -155,3 +155,18 @@ def test_unreadable_throw_is_judged_from_the_photo_taken_then(robot, monkeypatch
 
 def test_waking_welcomes_people_to_the_exhibition(robot):
     assert "Auckland House School Science Exhibition" in next(a[1] for a in robot.brain.log if a[0] == "note")
+
+
+def test_broken_eyes_or_hands_are_announced_on_screen(robot):
+    robot.sleep()
+    v, later = robot.vision, time.monotonic() + 20
+    v.running = True
+    robot.tick_standby(later, None)
+    assert "camera" in robot.face.sub[0]
+    v._frame_t, v.sentry = time.monotonic() + 5, NS(recognizer=None)
+    robot.tick_standby(later, None)
+    assert "hand sensor" in robot.face.sub[0]
+    v.sentry = NS(recognizer=object())
+    robot.tick_standby(later, None)
+    assert robot.face.sub[0] == ""
+    v.running, v.sentry = False, None

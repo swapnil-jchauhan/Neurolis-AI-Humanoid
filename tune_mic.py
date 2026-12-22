@@ -6,6 +6,10 @@ RMS thresholds, Acoustic Proximity Gate, Click Rejection, Narrowband Fan Resonan
 and Vocal Tunnel DSP filters on the Raspberry Pi 5.
 """
 
+if __name__ == "__main__":
+    import use_venv
+    use_venv.hand_over()                    # before the imports below, which need the .venv
+
 import sys
 import os
 import time

@@ -8,6 +8,10 @@ Hold up an open palm to wake him, a fist to send him back to sleep. On a keyboar
 e toggles the other one, d shows telemetry, escape quits.
 """
 
+if __name__ == "__main__":
+    import use_venv
+    use_venv.hand_over()                    # before the imports below, which need the .venv
+
 import argparse
 import json
 import os
@@ -233,7 +237,13 @@ class Robot:
         self.face.hint_on = self.vision.sentry is not None
         self.face.pulse_hint = bool(see)
         ready = self.vision.sentry is not None and see and not self.hand_up
-        self.face.set_subtitle("Show me your open palm to wake me up" if ready else "")
+        broken = ""
+        if self.vision.running and now - self.woke_at > 12:     # never just ignore people: say what is wrong
+            if not self.vision.alive:
+                broken = "I can't see! Check my camera."
+            elif self.vision.sentry and not self.vision.sentry.recognizer:
+                broken = "My hand sensor is broken. Check the terminal."
+        self.face.set_subtitle(broken or ("Show me your open palm to wake me up" if ready else ""))
         if see and now - self.greeted > 25 and now - self.vision.face_since < 3 and see[2] > .1:
             self.greeted = now                                  # somebody walked up: open one eye
             self.face.set_mood("peek", 3.5)

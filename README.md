@@ -53,6 +53,8 @@ python listen.py --mic-check     # at a new venue: see the room and microphone l
 python listen.py --window --type # testing: also type what the visitor says
 ```
 
+Once `.venv` exists you need not activate it: both programs switch to it by themselves.
+
 With a keyboard attached: space wakes or sleeps him, `e` toggles the other one, `d` shows telemetry, escape quits. `python tune_mic.py` opens the microphone tuning studio.
 
 > [!TIP]
