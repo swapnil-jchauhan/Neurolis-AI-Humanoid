@@ -145,6 +145,8 @@ class GestureSentry:
         self.model_path = model_path
 
         self.recognizer = None
+        self._clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+        self._use = threading.Lock()  # the recognizer is shared with the games
         self._init_recognizer()
 
         # Threading and control
@@ -197,12 +199,12 @@ class GestureSentry:
                 mp_dummy = mp.Image(image_format=mp.ImageFormat.SRGB, data=dummy)
                 self.recognizer.recognize(mp_dummy)
             except Exception as e:
-                self.recognizer = None
+                self.recognizer, self._why = None, e
 
         if self.recognizer is not None:
             print("[GestureSentry] MediaPipe Gesture Recognizer initialized successfully.")
         else:
-            print("[GestureSentry] Failed to initialize GestureRecognizer.")
+            print(f"[GestureSentry] Gestures are OFF, he cannot be woken by hand: {type(self._why).__name__}: {str(self._why)[:200]}")
 
     def start(self):
         """Starts background gesture detection thread."""
@@ -259,17 +261,7 @@ class GestureSentry:
                 gesture = "CLOSED_FIST" if (self._last_detected_gesture == "CLOSED_FIST" or self.fist_progress > 0.0) else None
                 return gesture, self.fist_progress
 
-    def evaluate_frame(self, bgr_frame: cv2.Mat, is_standby: bool, now: Optional[float] = None) -> Tuple[Optional[str], float]:
-        """
-        Processes a single frame synchronously. Used by worker loop and automated unit tests.
-        Returns: (detected_gesture, current_hold_progress)
-        """
-        if self.recognizer is None or bgr_frame is None:
-            return None, 0.0
-
-        if now is None:
-            now = time.monotonic()
-
+    def _recognize(self, bgr_frame):
         # 1. Square Center-Crop and Resize to 256x256 (eliminates MediaPipe non-square ROI warning)
         h, w = bgr_frame.shape[:2]
         min_dim = min(h, w)
@@ -283,8 +275,7 @@ class GestureSentry:
         try:
             lab = cv2.cvtColor(small_frame, cv2.COLOR_BGR2LAB)
             l_ch, a_ch, b_ch = cv2.split(lab)
-            clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-            l_norm = clahe.apply(l_ch)
+            l_norm = self._clahe.apply(l_ch)
             enhanced_lab = cv2.merge((l_norm, a_ch, b_ch))
             enhanced_bgr = cv2.cvtColor(enhanced_lab, cv2.COLOR_LAB2BGR)
             rgb_frame = cv2.cvtColor(enhanced_bgr, cv2.COLOR_BGR2RGB)
@@ -294,8 +285,33 @@ class GestureSentry:
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
 
         try:
-            result = self.recognizer.recognize(mp_image)
-        except Exception:
+            with self._use:
+                return self.recognizer.recognize(mp_image)
+        except Exception as e:
+            print(f"[GestureSentry] {type(e).__name__}: {e}")
+            return None
+
+    def hand(self, bgr_frame):
+        """(gesture category name, landmarks) of the hand in this frame, or None. Used by rock-paper-scissors."""
+        result = self._recognize(bgr_frame) if self.recognizer else None
+        if not result or not result.hand_landmarks:
+            return None
+        name = result.gestures[0][0].category_name if result.gestures and result.gestures[0] else "None"
+        return name, result.hand_landmarks[0]
+
+    def evaluate_frame(self, bgr_frame: cv2.Mat, is_standby: bool, now: Optional[float] = None) -> Tuple[Optional[str], float]:
+        """
+        Processes a single frame synchronously. Used by worker loop and automated unit tests.
+        Returns: (detected_gesture, current_hold_progress)
+        """
+        if self.recognizer is None or bgr_frame is None:
+            return None, 0.0
+
+        if now is None:
+            now = time.monotonic()
+
+        result = self._recognize(bgr_frame)
+        if result is None:
             return None, 0.0
 
         # 3. Hybrid Classification: Category Classifier + Knuckle-Curl Landmark Geometry
@@ -393,7 +409,7 @@ class GestureSentry:
 
     def _worker_loop(self):
         """Dedicated background detection worker (~15 FPS target)."""
-        target_period = 0.066  # ~15 FPS (66ms)
+        target_period = 0.09  # ~11 FPS leaves the Pi's CPU for the face
 
         while self.running:
             t0 = time.monotonic()

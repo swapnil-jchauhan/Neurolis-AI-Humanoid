@@ -10,6 +10,7 @@ Other threads only call the setters; the thread that calls run() owns the spring
 """
 
 import math
+import os
 import random
 import threading
 import time
@@ -330,6 +331,7 @@ class FaceUI:
         self.gesture, self.gesture_p, self._gest = "palm", 0.0, 0.0
         self.hint_on, self._hint = True, 0.0
         self.pulse_hint = False
+        self.no_blink = False                # staring contest
 
         self.sub, self._sub_img, self._sub_key, self._sub_a = ("", "robot"), None, None, 0.0
         self.debug = None
@@ -537,6 +539,8 @@ class FaceUI:
                 still = self.look and t - self._look_at_time < 1.2
                 self._glance = (0, 0) if r.random() < .35 else (r.uniform(-1, 1) * .8, r.uniform(-.55, .45))
                 self._next_glance = t + (r.uniform(.5, 1.6) if still else r.uniform(.9, 3.2))
+            if self.no_blink:
+                self._next_blink = t + 1
             if t > self._next_blink:
                 self._blink_t = t
                 self._next_blink = t + (.28 if r.random() < .18 else r.uniform(2.0, 5.5))
@@ -866,51 +870,32 @@ class FaceUI:
 
     def run(self, fps=60):
         """Open the window and run until stop(). Must be called from the main thread."""
-        import tkinter as tk
-        from PIL import ImageTk
-        root = tk.Tk()
-        root.title("Neurolis")
-        root.configure(bg="#04070f", cursor="none" if self.fullscreen else "")
-        root.geometry(f"{W}x{H}")
-        if self.fullscreen:
-            root.attributes("-fullscreen", True)
-        label = tk.Label(root, bd=0, bg="#040711")
-        label.pack(fill="both", expand=True)
-        root.protocol("WM_DELETE_WINDOW", self.stop)
-        root.bind("<Key>", lambda e: self.on_key(e.keysym) if self.on_key else None)
-        self.running, photo, size = True, None, None
-        last = time.perf_counter()
-        self.fps, slow = float(fps), 0
+        os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+        import pygame
+        cv2.setNumThreads(2)                        # more only steals cores from the camera and the ears
+        pygame.display.init()
+        pygame.display.set_caption("Neurolis")
+        screen = pygame.display.set_mode((W, H), pygame.SCALED | (pygame.FULLSCREEN if self.fullscreen else pygame.RESIZABLE))
+        pygame.mouse.set_visible(not self.fullscreen)
+        self.running, last = True, time.perf_counter()
+        self.fps = float(fps)
         try:
             while self.running:
                 now = time.perf_counter()
                 dt, last = now - last, now
                 self.fps += (1 / max(dt, 1e-3) - self.fps) * .05
+                for e in pygame.event.get():
+                    if e.type == pygame.QUIT:
+                        self.running = False
+                    elif e.type == pygame.KEYDOWN and self.on_key:
+                        self.on_key(pygame.key.name(e.key))
                 self.step(dt)
-                img = self.render()
-                ww, wh = label.winfo_width(), label.winfo_height()
-                if ww > 50 and wh > 50:
-                    k = min(ww / W, wh / H)
-                    if abs(k - 1) > .01:
-                        img = cv2.resize(img, (int(W * k), int(H * k)), interpolation=cv2.INTER_LINEAR)
-                    pil = Image.fromarray(img)
-                    if size != pil.size:
-                        photo, size = ImageTk.PhotoImage(pil), pil.size
-                        label.configure(image=photo)
-                    else:
-                        photo.paste(pil)
-                root.update()
-                spare = 1 / fps - (time.perf_counter() - now)
-                if spare > 0:
-                    time.sleep(spare)
-        except tk.TclError:
-            pass                                    # window closed under us
+                screen.blit(pygame.image.frombuffer(self.render(), (W, H), "RGB"), (0, 0))
+                pygame.display.flip()
+                time.sleep(max(0, 1 / fps - (time.perf_counter() - now)))
         finally:
             self.running = False
-            try:
-                root.destroy()
-            except tk.TclError:
-                pass
+            pygame.display.quit()
 
     def stop(self):
         self.running = False

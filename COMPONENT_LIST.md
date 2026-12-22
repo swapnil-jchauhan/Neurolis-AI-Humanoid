@@ -18,7 +18,7 @@ Project Context:
    Quantity: 1
    Role:
    - Master high-level brain.
-   - Runs Python 3.13, MediaPipe gesture sentry, audio endpointer v2, Groq LLM brain, Cartesia Sonic-3 voice engine (Edge-TTS/Piper/pyttsx3 fallbacks), and 60 FPS Face UI.
+   - Runs Python 3.13, MediaPipe gesture sentry, voice endpointing, face tracking, the Gemini Live brain and voice (Piper offline line), and the face UI.
    Notes:
    - Uses active cooling fan/heatsink to ensure continuous operation across exhibition hours.
    - Powered via high-current 5V 5A step-down buck converter.

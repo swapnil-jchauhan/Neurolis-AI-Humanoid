@@ -5,6 +5,9 @@ Status: **Neurolis Mark II Software Development Commenced (Windows 11 Workstatio
 Authors: **Swapnil Jai Chauhan** (Sole Lead Architect & Developer, Neurolis Mark II) & **Shivam Verma** (Mark 1 Prototype Contributor)  
 Institution: **Auckland House School for Boys**  
 
+> [!NOTE]
+> **December 2026: the software was rebuilt.** Listening, thinking and speaking now run on one Gemini Live session, and the face is a new engine. Groq, Whisper, Cartesia, Edge-TTS, `api_pool.py`, `edge_search.py`, `intent_rules.py` and `screen.py` are gone. The [README](README.md) describes the current code; everything below is kept as the history of how the project got here.
+
 > [!IMPORTANT]
 > **Work on Project Neurolis Mark II has officially commenced on the software side!**  
 > Developed on a Windows 11 primary workstation and verified/tested on Raspberry Pi 5. The physical motor pipeline, BTS7960 drivers, Johnson DC motors, and 2D LiDAR SLAM locomotion are scheduled for **mid-2027**.

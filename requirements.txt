@@ -1,7 +1,7 @@
-# Project Neurolis Mark III - Raspberry Pi 5 (64-bit Raspberry Pi OS) and Windows 10/11
+# Project Neurolis - Raspberry Pi 5 (64-bit Raspberry Pi OS) and Windows 10/11
 #
 # Raspberry Pi system packages first:
-#   sudo apt install -y python3-venv python3-tk python3-pil.imagetk libportaudio2 libgl1 libglib2.0-0 pipewire-bin
+#   sudo apt install -y python3-venv python3-tk libportaudio2 libgl1 libglib2.0-0 pipewire-bin
 # Then, inside the project folder:
 #   python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 # Use a venv: MediaPipe needs older protobuf/numpy than most other packages and breaks silently without them.
@@ -13,5 +13,6 @@ sounddevice>=0.4.6       # microphone and speaker
 onnxruntime>=1.17        # Silero voice detector
 opencv-python>=4.8       # camera, face tracking, face drawing
 mediapipe>=0.10.9        # hand gestures
-Pillow>=10.0             # text and the Tk image bridge
-piper-tts>=1.2           # offline "lost my connection" line
+Pillow>=10.0             # text
+pygame-ce>=2.5           # the window (4x faster than Tk)
+piper-tts>=1.9           # offline "lost my connection" line

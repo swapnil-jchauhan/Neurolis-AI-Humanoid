@@ -18,14 +18,11 @@ from typing import Optional
 
 import numpy as np
 import sounddevice as sd
-try:
-    import webrtcvad
-except ImportError:
-    webrtcvad = None
 
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from ears import Silero
 from audio_frontend import (
     Endpointer,
     ChannelMixer,
@@ -33,6 +30,7 @@ from audio_frontend import (
     find_input_device,
     load_mic_config,
     save_mic_config,
+    set_hardware_gain,
     bandpass_frame,
     clean_audio_for_transcription,
     audio_rms,
@@ -45,36 +43,6 @@ def load_saved_config() -> dict:
 
 def save_config(cfg: dict):
     save_mic_config(cfg, CONFIG_FILE)
-
-def set_hardware_gain(gain_pct: int):
-    """Sets system capture gain via wpctl / pactl on default audio source (and ALSA fallback)."""
-    try:
-        pct = max(0, min(100, int(gain_pct)))
-        if shutil.which("wpctl"):
-            subprocess.run(
-                ["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{pct/100.0:.2f}"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False
-            )
-        if shutil.which("pactl"):
-            subprocess.run(
-                ["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{pct}%"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False
-            )
-        if shutil.which("amixer"):
-            for card in ["2", "3", "0", "1"]:
-                subprocess.run(
-                    ["amixer", "-c", card, "sset", "Mic", f"{pct}%"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False
-                )
-    except Exception:
-        pass
-
 
 class PipeWireInputStream:
     """Zero-latency PipeWire 16kHz mono audio input stream.
@@ -199,6 +167,7 @@ class MicTunerApp:
         self.cfg = load_saved_config()
         self.audio_cfg = AudioConfigManager(self.cfg)
         self.endpointer = Endpointer(self.cfg)
+        self.endpointer.vad = Silero()  # the same detector the robot uses
         self.endpointer.begin_turn(holdoff_sec=0.0)
         self.is_running = True
 

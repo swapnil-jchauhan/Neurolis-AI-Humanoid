@@ -14,6 +14,8 @@ v3 adds, on top of the v2 state machine:
 
 import os
 import sys
+import shutil
+import subprocess
 import time
 import json
 from pathlib import Path
@@ -143,6 +145,36 @@ def audio_rms(audio: np.ndarray) -> float:
 # ---------------------------------------------------------------------------
 # INPUT LAYER: device selection, channel mixing, resampling
 # ---------------------------------------------------------------------------
+
+def set_hardware_gain(gain_pct: int):
+    """Sets system capture gain via wpctl / pactl on default audio source (and ALSA fallback)."""
+    try:
+        pct = max(0, min(100, int(gain_pct)))
+        if shutil.which("wpctl"):
+            subprocess.run(
+                ["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{pct/100.0:.2f}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False
+            )
+        if shutil.which("pactl"):
+            subprocess.run(
+                ["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{pct}%"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False
+            )
+        if shutil.which("amixer"):
+            for card in ["2", "3", "0", "1"]:
+                subprocess.run(
+                    ["amixer", "-c", card, "sset", "Mic", f"{pct}%"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False
+                )
+    except Exception:
+        pass
+
 
 def list_input_devices() -> List[Dict[str, Any]]:
     """Returns every capture-capable audio device with its host API (MME, WASAPI, ALSA, ...)."""
@@ -545,6 +577,7 @@ class Endpointer:
         if cfg:
             self.cfg.update(cfg)
 
+        self.clock = time.monotonic  # replaceable, so recorded rooms can be replayed faster than real time
         self.sample_rate = 16000
         self.frame_samples = 480  # 30ms
         self.frame_sec = 0.03
@@ -581,7 +614,7 @@ class Endpointer:
 
         # Per-turn state
         self.state = self.STATE_WAITING
-        self.turn_started_at = time.monotonic()
+        self.turn_started_at = self.clock()
         self.holdoff_until = 0.0
 
         preroll_len = max(1, int(float(self.cfg.get("preroll_sec", 0.5)) / self.frame_sec))
@@ -751,7 +784,7 @@ class Endpointer:
         """Prepares endpointer for a new turn.
         Any holdoff period immediately discards arriving frames to block startup pops or speaker echo.
         """
-        now = time.monotonic()
+        now = self.clock()
         self.turn_started_at = now
         duration = float(holdoff_sec) if holdoff_sec is not None else float(self.cfg.get("startup_holdoff_sec", 0.45))
         self.holdoff_until = now + duration
@@ -806,7 +839,7 @@ class Endpointer:
         if chunk is None or len(chunk) < self.frame_samples:
             return None
 
-        now = time.monotonic()
+        now = self.clock()
 
         # 1. State: HOLDOFF (Drain transient pops, touch tap vibrations, or acoustic speaker delay)
         if self.state == self.STATE_HOLDOFF:
@@ -842,7 +875,8 @@ class Endpointer:
         vad_speech = False
         if self.vad is not None:
             try:
-                vad_speech = self.vad.is_speech(feat.tobytes(), self.sample_rate)
+                heard = raw_chunk if getattr(self.vad, "raw", False) else feat  # Silero wants untouched audio
+                vad_speech = self.vad.is_speech(heard.tobytes(), self.sample_rate)
             except Exception:
                 vad_speech = False
         self.live_vad = vad_speech
@@ -1061,12 +1095,23 @@ class Endpointer:
         self.live_silence_sec = 0.0
         return "ABORT"
 
+    def adopt(self, frames):
+        """Start recording at once with these frames as the beginning (somebody interrupted the robot)."""
+        self.state = self.STATE_RECORDING
+        self.recording_started_at = self.clock() - len(frames) * self.frame_sec
+        self.recording_loud = self.is_loud
+        self.frames = list(frames)
+        self.voiced_flags = [True] * len(frames)
+        self.voiced_count = len(frames)
+        self.last_voiced_idx = self.last_dense_idx = len(frames) - 1
+        self.rec_floor_start = self.live_floor
+
     def force_send(self):
         """Immediately dispatches recorded audio (0ms override on Send button or Enter)."""
         if self.state != self.STATE_RECORDING and len(self.manual_buf) > 0:
             self.frames = list(self.manual_buf)
             self.voiced_flags = [True] * len(self.frames)
-            self.recording_started_at = time.monotonic() - (len(self.frames) * self.frame_sec)
+            self.recording_started_at = self.clock() - (len(self.frames) * self.frame_sec)
             self.last_voiced_idx = len(self.frames) - 1
             self.voiced_count = len(self.frames)
 
