@@ -1,54 +1,17 @@
-# ==============================================================================
-# PROJECT NEUROLIS MARK II - COMPREHENSIVE DEPENDENCY MANIFEST
-# Tested on: Windows 10/11 & Raspberry Pi 5 (Raspberry Pi OS 64-bit Bookworm)
-# ==============================================================================
+# Project Neurolis Mark III - Raspberry Pi 5 (64-bit Raspberry Pi OS) and Windows 10/11
 #
-# ------------------------------------------------------------------------------
-# QUICKSTART FOR RASPBERRY PI 5 (Run this in your Pi Terminal before pip install):
-# ------------------------------------------------------------------------------
-# 1. Update package list:
-#    sudo apt update && sudo apt upgrade -y
-#
-# 2. Install required system audio, GUI, Tk PIL image bridge, TTS, and vision libs:
-#    sudo apt install -y python3-pip python3-venv python3-tk python3-pil.imagetk portaudio19-dev libportaudio2 libasound2-dev libgl1-mesa-glx libglib2.0-0 alsa-utils espeak-ng ffmpeg
-#
-# 3. Create and activate a clean virtual environment (Recommended by Raspberry Pi OS):
-#    python3 -m venv venv
-#    source venv/bin/activate
-#
-# 4. Install all Python requirements:
-#    pip install -r requirements.txt
-#
-# (Alternatively, to install directly without a venv on Raspberry Pi OS Bookworm):
-#    pip install -r requirements.txt --break-system-packages
-# ------------------------------------------------------------------------------
+# Raspberry Pi system packages first:
+#   sudo apt install -y python3-venv python3-tk python3-pil.imagetk libportaudio2 libgl1 libglib2.0-0 pipewire-bin
+# Then, inside the project folder:
+#   python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+# Use a venv: MediaPipe needs older protobuf/numpy than most other packages and breaks silently without them.
 
-# --- Core AI, Cloud Voice & Async Networking ---
-groq>=0.11.0             # Groq Cloud API for Whisper STT and Qwen Vision/LLM (14-Key Fleet)
-cartesia>=4.2.0          # Cartesia Sonic-3 Ultra-Fast Emotional Speech Synthesis (14-Key Fleet)
-edge-tts>=7.3.1          # Microsoft Edge Neural Speech Synthesizer (Fallback Neural TTS)
-aiohttp>=3.9.0           # Persistent async TCP connection pool (_ReusableTCPConnector) for Edge-TTS
-python-dotenv>=1.0.0     # Automatic .env environment variable loader
-
-# --- Live Web Search & Knowledge Engine (edge_search.py) ---
-ddgs>=8.0.0              # Primary DuckDuckGo search engine (`from ddgs import DDGS`)
-duckduckgo_search>=8.0.0 # Legacy DuckDuckGo search fallback compatibility
-
-# --- Offline Neural & System TTS Fallbacks (listen.py) ---
-piper-tts>=1.2.0         # Offline low-latency Neural TTS on Raspberry Pi 5 (`import piper`)
-pyttsx3>=2.90            # Cross-platform offline system SAPI5 / espeak-ng speech fallback
-
-# --- Audio Processing, DSP & Voice Activity Detection ---
-sounddevice>=0.4.6       # Low-latency PortAudio microphone capture & audio output
-soundfile>=0.12.1        # Fast in-memory WAV/MP3 audio I/O for Cartesia, Edge-TTS, and boot loop
-numpy>=1.26.0            # Audio RMS amplitude, FFT bandpass DSP, lip-sync spectrum & 60 FPS LUTs
-webrtcvad>=2.0.10; sys_platform != 'win32'         # Google WebRTC Voice Activity Detector for Linux/Raspberry Pi
-webrtcvad-wheels>=2.0.10; sys_platform == 'win32'  # Precompiled WebRTC VAD wheels for Windows 10/11
-
-# --- Computer Vision, 60 FPS Anti-Aliased Face UI & Gesture Sentry ---
-opencv-python>=4.8.0     # OpenCV for webcam capture, CLAHE preprocessing, and HyperSmoothCanvas LINE_AA
-mediapipe>=0.10.9        # Google MediaPipe Tasks for 3.0s Open Palm / Closed Fist Gesture Sentry
-Pillow>=10.0.0           # PIL Image, ImageDraw, ImageFont, and ImageTk for 60 FPS HyperSmoothCanvas
-
-# --- Hardware Detection ---
-pyserial>=3.5            # Serial-port enumeration used by probe_robot_hardware() to detect a connected controller
+google-genai>=1.60       # Gemini Live: hears, thinks and speaks
+python-dotenv>=1.0       # reads GEMINI_API_KEY from .env
+numpy>=1.26
+sounddevice>=0.4.6       # microphone and speaker
+onnxruntime>=1.17        # Silero voice detector
+opencv-python>=4.8       # camera, face tracking, face drawing
+mediapipe>=0.10.9        # hand gestures
+Pillow>=10.0             # text and the Tk image bridge
+piper-tts>=1.2           # offline "lost my connection" line
