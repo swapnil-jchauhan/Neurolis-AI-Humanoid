@@ -70,6 +70,7 @@ class Robot:
         self.after_speech = None            # do this once he has finished talking
         self.evil_phase, self.evil_since = None, 0.0
         self.hand_up = self.palm_up = False
+        self.throw_photo = None             # (when, jpeg) of a throw his quick eyes could not read
         self.offline = False
         self.spare_lines = {}               # pre-spoken lines for when there is no internet
         self.next_antic = now + 12
@@ -343,7 +344,9 @@ class Robot:
         self.face.set_mood("excited", 1.6)
         self.speaker.play("wake")
         if greet:
-            self.brain.note("A visitor has just woken you up by holding up their palm. Greet them in one short, playful line. You may say your name.")
+            self.brain.note("A visitor has just woken you up by holding up their palm. Welcome them out loud, warmly and in your own cheeky way, in about "
+                            "25 words. You must say: welcome to the Auckland House School Science Exhibition, and that you are Neurolis Mark 2, "
+                            "built by students here. End by asking what they want to try first.")
         if self.offline and not self.brain.online:
             self.say_offline(self.trouble)
 
@@ -499,7 +502,10 @@ class Robot:
         elif name == "look":
             self.face.set_mood("curious" if self.mode == "awake" else "evil", 1.5)
             self.speaker.play("snap", .7)
-            photo = self.vision.jpeg()
+            taken, photo = self.throw_photo or (0, None)
+            self.throw_photo = None
+            if time.monotonic() - taken > 15:
+                photo = self.vision.jpeg()
             self.fist_after = time.monotonic() + 6              # a hand gripping something is not a fist
             reply("This is what your camera sees right now. React to it out loud." if photo else "Your camera is unplugged. Admit that you cannot see.", False, photo)
         elif name == "stay_quiet":
@@ -628,6 +634,10 @@ class Robot:
         time.sleep(sec)
 
     def rock_paper_scissors(self):
+        self.face.set_subtitle("Hold your fist up where I can see it!")
+        until = time.monotonic() + 4
+        while time.monotonic() < until and not self.vision.hand_in_view():
+            time.sleep(.05)
         for word in ("Rock…", "Paper…", "Scissors…"):
             self.beat(word, "tick", .62)
         mine = random.choice(("rock", "paper", "scissors"))
@@ -635,7 +645,11 @@ class Robot:
         theirs = self.vision.read_throw()
         if theirs is None:
             self.face.set_mood("confused", 3)
-            return "Rock paper scissors: you could not see their hand. Tell them to hold it up in front of your face, and offer to go again."
+            photo = self.vision.jpeg()
+            self.throw_photo = photo and (time.monotonic(), photo)
+            return (f"Rock paper scissors: you threw {mine}. It was too quick to read, but you photographed their hand. Call look now to see that photo, "
+                    "decide whether it shows rock (fist), paper (flat hand) or scissors (two fingers), then say what they threw and who won. Rock beats "
+                    "scissors, scissors beat paper, paper beats rock. If no hand is in the photo, ask them to hold it up in front of your face and go again.")
         won = {("rock", "scissors"), ("paper", "rock"), ("scissors", "paper")}
         result = "draw" if mine == theirs else "you win" if (mine, theirs) in won else "you lose"
         self.face.set_mood({"draw": "surprised", "you win": "proud", "you lose": "sulky"}[result], 4)

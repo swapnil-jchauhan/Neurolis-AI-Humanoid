@@ -139,3 +139,19 @@ def test_nothing_is_lost_when_he_had_not_started_answering():
     b.hush()
     replay(b, [msg(b"hushed")])
     assert heard == [b"first words"]
+
+
+def test_unreadable_throw_is_judged_from_the_photo_taken_then(robot, monkeypatch):
+    monkeypatch.setattr(listen.time, "sleep", lambda s: None)
+    v = robot.vision
+    v.hand_in_view, v.read_throw, v.jpeg = lambda: True, lambda: None, lambda: b"the throw"
+    note = robot.rock_paper_scissors()
+    assert "look" in note
+    v.jpeg = lambda: b"too late"
+    robot.ev_tool((("1", "look"), {}))
+    robot.ev_tool((("2", "look"), {}))
+    assert [a[-1] for a in robot.brain.log if a[0] == "answer"] == [b"the throw", b"too late"]
+
+
+def test_waking_welcomes_people_to_the_exhibition(robot):
+    assert "Auckland House School Science Exhibition" in next(a[1] for a in robot.brain.log if a[0] == "note")

@@ -205,8 +205,8 @@ class Brain:
         open_turn = False
         while True:
             at, kind, *a = await self.box.get()
-            if time.monotonic() - at > 8 and kind != "persona":
-                continue                            # said while we were offline: too late to answer now
+            if time.monotonic() - at > (20 if kind == "note" else 8) and kind != "persona":
+                continue                            # said while we were offline: too late to answer now (a welcome may be later)
             if kind == "start" and not open_turn:
                 open_turn = True
                 await s.send_realtime_input(activity_start=types.ActivityStart())
