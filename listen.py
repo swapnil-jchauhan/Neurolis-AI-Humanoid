@@ -4,7 +4,7 @@
     python listen.py                 full screen on Linux, a window on Windows
     python listen.py --help          options for testing
 
-Hold an open palm for three seconds to wake him, a fist to send him back to sleep. On a keyboard: space wakes or sleeps,
+Hold up an open palm to wake him, a fist to send him back to sleep. On a keyboard: space wakes or sleeps,
 e toggles the other one, d shows telemetry, escape quits.
 """
 
@@ -69,7 +69,7 @@ class Robot:
         self.reply_mood = self.reply_text = None
         self.after_speech = None            # do this once he has finished talking
         self.evil_phase, self.evil_since = None, 0.0
-        self.preconnected = None
+        self.hand_up = self.palm_up = False
         self.offline = False
         self.spare_lines = {}               # pre-spoken lines for when there is no internet
         self.next_antic = now + 12
@@ -191,8 +191,20 @@ class Robot:
         g, p = self.vision.gesture()
         if self.mode == "game" or now < self.fist_after:
             g, p = None, 0.0
-        f.set_gesture(g or "palm", p if g else 0.0)
-        if g == "fist" and p > .12 and speaking and self.evil_phase is None:
+        label = ""
+        if self.mode == "standby":
+            if g:
+                label = "I'm up!" if p >= 1 else "Keep holding…"
+            elif self.vision.hand_in_view():
+                label = "Open your palm wide to wake me"
+            if g and not self.palm_up:                          # answer the instant the palm is seen, not when the ring is full
+                self.speaker.play("tick")
+                f.set_mood("peek", 2)
+            self.palm_up, self.hand_up = bool(g), bool(label)
+        elif g and p > .05:
+            label = "Keep holding to send me to sleep" if not self.evil_phase else "Keep holding…"
+        f.set_gesture(g or "palm", p if g else 0.0, label)
+        if g == "fist" and p > .15 and speaking and self.evil_phase is None:
             self.shut_up()                  # a fist silences him at once; keep holding and he goes to sleep
 
         busy = speaking or (self.brain.busy and not self.brain.muted) or self.brain.in_turn
@@ -205,7 +217,7 @@ class Robot:
             job()
 
         if self.mode == "standby":
-            self.tick_standby(now, g, p, see)
+            self.tick_standby(now, see)
         elif self.mode == "awake":
             self.tick_awake(now, speaking, busy)
         elif self.mode == "evil":
@@ -216,15 +228,11 @@ class Robot:
                               or (self.mode == "standby" and no_camera and now - self.woke_at > 3))
         f.set_mic(self.ears.level)
 
-    def tick_standby(self, now, g, p, see):
+    def tick_standby(self, now, see):
         self.face.hint_on = self.vision.sentry is not None
         self.face.pulse_hint = bool(see)
-        if g == "palm" and p > .35 and not self.preconnected:
-            self.brain.connect()                                # be ready by the time the ring fills
-            self.preconnected = now
-        elif self.preconnected and now - self.preconnected > 8:
-            self.brain.disconnect()
-            self.preconnected = None
+        ready = self.vision.sentry is not None and see and not self.hand_up
+        self.face.set_subtitle("Show me your open palm to wake me up" if ready else "")
         if see and now - self.greeted > 25 and now - self.vision.face_since < 3 and see[2] > .1:
             self.greeted = now                                  # somebody walked up: open one eye
             self.face.set_mood("peek", 3.5)
@@ -324,7 +332,7 @@ class Robot:
             return
         now = time.monotonic()
         self.brain.connect()
-        self.mode, self.preconnected = "awake", None
+        self.mode, self.hand_up, self.palm_up = "awake", False, False
         self.woke_at = self.last_turn = self.prev_turn = now
         self.yawned = self.hummed = False
         self.waiting_since, self.after_speech, self.reply_mood = None, None, None
@@ -352,7 +360,7 @@ class Robot:
         self.brain.disconnect()
         self.speaker.flush()
         self.clear_words()
-        self.mode, self.waiting_since, self.after_speech, self.preconnected = "standby", None, None, None
+        self.mode, self.waiting_since, self.after_speech = "standby", None, None
         self.next_antic = time.monotonic() + 25
         self.woke_at = self.greeted = time.monotonic()
         self.face.no_blink = False
@@ -448,12 +456,12 @@ class Robot:
         if mood in MOOD_SOUNDS and not self.speaker.speaking:
             self.speaker.play(MOOD_SOUNDS[mood], .4)
 
-    def ev_online(self, _):
+    def ev_online(self, which):
         if self.offline and self.mode != "standby":
             self.face.set_mood("happy", 2.5)
             self.speaker.play("chirp")
         self.offline = False
-        print("[Brain] Connected.")
+        print(f"[Brain] Connected: {which}.")
 
     def ev_offline(self, reason):
         first, self.offline = not self.offline, True

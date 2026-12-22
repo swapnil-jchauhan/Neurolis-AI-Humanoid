@@ -6,8 +6,8 @@ Architecture:
 - Recognizes ✋ Open Palm and ✊ Closed Fist gestures via MediaPipe GestureRecognizer.
 - Hybrid detection: uses neural classifier and landmark geometry (fingertip-to-wrist distance).
 - State Isolation:
-  * In STANDBY: Only Open Palm held continuously for 3.0s wakes the robot. Fist is ignored.
-  * In ACTIVE: Only Closed Fist held continuously for 3.0s triggers standby kill switch. Palm is ignored.
+  * In STANDBY: Only an Open Palm held for PALM_HOLD wakes the robot. Fist is ignored.
+  * In ACTIVE: Only a Closed Fist held for FIST_HOLD triggers standby kill switch. Palm is ignored.
 - Exposes real-time feedback (gesture_name, hold_progress_0_to_1) for screen UI progress HUD.
 """
 
@@ -121,19 +121,19 @@ def analyze_hand_geometry(landmarks) -> Tuple[int, int, bool, bool]:
 class GestureSentry:
     """
     High-performance background vision thread analyzing camera frames for 
-    continuous 3.0-second Open Palm (wake) and Closed Fist (standby) gestures.
+    held Open Palm (wake) and Closed Fist (standby) gestures.
     """
+
+    PALM_HOLD, FIST_HOLD = 1.5, 2.0  # seconds
 
     def __init__(
         self,
         model_path: Optional[str] = None,
-        hold_duration: float = 3.0,
         on_palm_wake: Optional[Callable[[], None]] = None,
         on_fist_standby: Optional[Callable[[], None]] = None,
         get_frame_fn: Optional[Callable[[], Optional[cv2.Mat]]] = None,
         is_standby_fn: Optional[Callable[[], bool]] = None,
     ):
-        self.hold_duration = float(hold_duration)
         self.on_palm_wake = on_palm_wake
         self.on_fist_standby = on_fist_standby
         self.get_frame_fn = get_frame_fn
@@ -155,21 +155,14 @@ class GestureSentry:
         self.lock = threading.Lock()
 
         # Hold tracking state
-        self.palm_hold_start: Optional[float] = None
-        self.fist_hold_start: Optional[float] = None
-        self.palm_progress: float = 0.0
-        self.fist_progress: float = 0.0
-        self.palm_triggered: bool = False
-        self.fist_triggered: bool = False
-
+        self.progress: float = 0.0
+        self._wanted: Optional[str] = None
+        self._fired: bool = False
         self._last_detected_gesture: Optional[str] = None
-        self._last_palm_seen: float = 0.0
-        self._last_fist_seen: float = 0.0
+        self.hand_seen_at: float = 0.0  # any hand at all, whatever it is doing
 
-        # Raise-hand-to-talk (loud rooms): while ACTIVE, when was an open palm last seen / last NOT seen.
-        # These never start a hold or trigger anything on their own; listen.py reads them to gate recording.
+        # Raise-hand-to-talk (loud rooms): when was an open palm last seen while he is awake
         self._palm_raised_seen: float = 0.0
-        self._palm_lowered_seen: float = 0.0
         self._last_eval_time: float = 0.0
 
     def _init_recognizer(self):
@@ -188,14 +181,14 @@ class GestureSentry:
                 options = mp_vision.GestureRecognizerOptions(
                     base_options=base_options,
                     running_mode=mp_vision.RunningMode.IMAGE,
-                    num_hands=1,
+                    num_hands=2,
                     min_hand_detection_confidence=0.45,
                     min_hand_presence_confidence=0.45,
                     min_tracking_confidence=0.45,
                 )
                 self.recognizer = mp_vision.GestureRecognizer.create_from_options(options)
                 # Warm-up dry run to trigger one-time MediaPipe graph initialization silently
-                dummy = np.zeros((256, 256, 3), dtype=np.uint8)
+                dummy = np.zeros((360, 480, 3), dtype=np.uint8)
                 mp_dummy = mp.Image(image_format=mp.ImageFormat.SRGB, data=dummy)
                 self.recognizer.recognize(mp_dummy)
             except Exception as e:
@@ -236,17 +229,12 @@ class GestureSentry:
         with self.lock:
             return (time.monotonic() - self._palm_raised_seen) <= grace
 
-    def palm_lowered_since(self, t: float) -> bool:
-        """True if the hand was seen NOT showing an open palm at any moment after monotonic time `t`."""
-        with self.lock:
-            return self._palm_lowered_seen > t
-
     def get_feedback(self) -> Tuple[Optional[str], float]:
         """
         Thread-safe retrieval of current gesture and hold progress (0.0 to 1.0)
         tailored to the active robot state.
-        - In STANDBY: returns ('OPEN_PALM', palm_progress) if palm detected/held, else (None, 0.0).
-        - In ACTIVE:  returns ('CLOSED_FIST', fist_progress) if fist detected/held, else (None, 0.0).
+        - In STANDBY: returns ('OPEN_PALM', progress) if palm detected/held, else (None, 0.0).
+        - In ACTIVE:  returns ('CLOSED_FIST', progress) if fist detected/held, else (None, 0.0).
         """
         with self.lock:
             try:
@@ -254,21 +242,14 @@ class GestureSentry:
             except Exception:
                 is_standby = True
 
-            if is_standby:
-                gesture = "OPEN_PALM" if (self._last_detected_gesture == "OPEN_PALM" or self.palm_progress > 0.0) else None
-                return gesture, self.palm_progress
-            else:
-                gesture = "CLOSED_FIST" if (self._last_detected_gesture == "CLOSED_FIST" or self.fist_progress > 0.0) else None
-                return gesture, self.fist_progress
+            wanted = "OPEN_PALM" if is_standby else "CLOSED_FIST"
+            if wanted != self._wanted:
+                return None, 0.0
+            return (wanted if self._last_detected_gesture == wanted or self.progress > 0.0 else None), self.progress
 
     def _recognize(self, bgr_frame):
-        # 1. Square Center-Crop and Resize to 256x256 (eliminates MediaPipe non-square ROI warning)
-        h, w = bgr_frame.shape[:2]
-        min_dim = min(h, w)
-        crop_y = (h - min_dim) // 2
-        crop_x = (w - min_dim) // 2
-        square_crop = bgr_frame[crop_y : crop_y + min_dim, crop_x : crop_x + min_dim]
-        small_frame = cv2.resize(square_crop, (256, 256), interpolation=cv2.INTER_LINEAR)
+        # 1. The whole picture: cropping it to a square loses hands held to the side, and shrinks the rest
+        small_frame = cv2.resize(bgr_frame, (480, 480 * bgr_frame.shape[0] // bgr_frame.shape[1]), interpolation=cv2.INTER_AREA)
 
         # 2. Lighting-Proof Pre-Processing: CLAHE on L-channel in LAB space
         # Balances backlighting, harsh shadows, and dim room illumination
@@ -315,99 +296,44 @@ class GestureSentry:
         if result is None:
             return None, 0.0
 
-        # 3. Hybrid Classification: Category Classifier + Knuckle-Curl Landmark Geometry
-        cat_palm = False
-        cat_fist = False
-        if result.gestures and len(result.gestures) > 0 and len(result.gestures[0]) > 0:
-            top_gesture = result.gestures[0][0]
-            cat_name = top_gesture.category_name
-            score = top_gesture.score
-            # Tightened Open Palm threshold to prevent false wakes from casual movement
-            if cat_name == "Open_Palm" and score >= 0.60:
-                cat_palm = True
-            # Resilient Closed Fist threshold
-            elif cat_name == "Closed_Fist" and score >= 0.45:
-                cat_fist = True
+        # 3. Hybrid Classification: Category Classifier + Knuckle-Curl Landmark Geometry, for every hand in view
+        is_palm = is_fist = False
+        for gesture, marks in zip(result.gestures, result.hand_landmarks):
+            top = gesture[0] if gesture else None
+            extended, _, palm_shape, _ = analyze_hand_geometry(marks)
+            is_palm |= palm_shape or (top is not None and top.category_name == "Open_Palm" and top.score >= 0.5 and extended >= 3)
+            # Shape alone is not enough for a fist: fingers curl the same way around a phone or bottle being shown to him
+            is_fist |= top is not None and top.category_name == "Closed_Fist" and top.score >= 0.45
 
-        ext_count, curl_count, is_palm_geom, is_fist_geom = (0, 0, False, False)
-        if result.hand_landmarks and len(result.hand_landmarks) > 0:
-            ext_count, curl_count, is_palm_geom, is_fist_geom = analyze_hand_geometry(result.hand_landmarks[0])
-
-        # Open Palm: Neural category with >=3 extended fingers OR strict palm geometry (4 extended, 0 curled)
-        is_palm = (cat_palm and ext_count >= 3) or is_palm_geom
-
-        # Closed Fist: neural category only
-        # Geometry alone is not enough: fingers curl the same way around a phone or a bottle being shown to him
-        is_fist = cat_fist
-
-        if is_palm and not is_fist:
-            detected = "OPEN_PALM"
-        elif is_fist and not is_palm:
-            detected = "CLOSED_FIST"
+        # With both in view (two visitors) the one that means something now wins: a stray palm must not block the stop
+        if is_palm and is_fist:
+            detected = "OPEN_PALM" if is_standby else "CLOSED_FIST"
         else:
-            detected = None
+            detected = "OPEN_PALM" if is_palm else "CLOSED_FIST" if is_fist else None
 
-        # 3. Continuous 3.0s Hold Logic with Strict State Isolation
+        # 4. Hold: fills while the gesture is seen and drains when it is not, so one missed frame costs nothing
         with self.lock:
+            dt = min(0.25, max(0.0, now - self._last_eval_time))
             self._last_detected_gesture = detected
             self._last_eval_time = now
+            self.hand_seen_at = now if result.hand_landmarks else self.hand_seen_at
             if not is_standby:
-                if detected == "OPEN_PALM":
+                if is_palm:
                     self._palm_raised_seen = now
-                else:
-                    self._palm_lowered_seen = now
 
-            if is_standby:
-                # STANDBY MODE: Open Palm wakes, Closed Fist ignored
-                self.fist_hold_start = None
-                self.fist_progress = 0.0
-                self.fist_triggered = False
-
-                if detected == "OPEN_PALM":
-                    self._last_palm_seen = now
-                    if self.palm_hold_start is None:
-                        self.palm_hold_start = now
-                    elapsed = now - self.palm_hold_start
-                    self.palm_progress = min(1.0, elapsed / self.hold_duration)
-
-                    if self.palm_progress >= 1.0 and not self.palm_triggered:
-                        self.palm_triggered = True
-                        if self.on_palm_wake:
-                            threading.Thread(target=self.on_palm_wake, daemon=True).start()
-                else:
-                    # 250ms grace period for momentary frame drops or motion blur
-                    if (now - self._last_palm_seen) > 0.25:
-                        self.palm_hold_start = None
-                        self.palm_progress = 0.0
-                        self.palm_triggered = False
-
-                return (detected if detected == "OPEN_PALM" else None), self.palm_progress
-
-            else:
-                # ACTIVE MODE: Closed Fist standby kill-switch, Open Palm ignored
-                self.palm_hold_start = None
-                self.palm_progress = 0.0
-                self.palm_triggered = False
-
-                if detected == "CLOSED_FIST":
-                    self._last_fist_seen = now
-                    if self.fist_hold_start is None:
-                        self.fist_hold_start = now
-                    elapsed = now - self.fist_hold_start
-                    self.fist_progress = min(1.0, elapsed / self.hold_duration)
-
-                    if self.fist_progress >= 1.0 and not self.fist_triggered:
-                        self.fist_triggered = True
-                        if self.on_fist_standby:
-                            threading.Thread(target=self.on_fist_standby, daemon=True).start()
-                else:
-                    # 250ms grace period for momentary frame drops or motion blur
-                    if (now - self._last_fist_seen) > 0.25:
-                        self.fist_hold_start = None
-                        self.fist_progress = 0.0
-                        self.fist_triggered = False
-
-                return (detected if detected == "CLOSED_FIST" else None), self.fist_progress
+            wanted = "OPEN_PALM" if is_standby else "CLOSED_FIST"   # only the palm wakes, only the fist stops
+            if wanted != self._wanted:
+                self._wanted, self.progress, self._fired = wanted, 0.0, False
+            hold = self.PALM_HOLD if is_standby else self.FIST_HOLD
+            self.progress = min(1.0, self.progress + dt / hold) if detected == wanted else max(0.0, self.progress - 1.5 * dt / hold)
+            if self.progress <= 0.0:
+                self._fired = False
+            if self.progress >= 1.0 and not self._fired:
+                self._fired = True
+                callback = self.on_palm_wake if is_standby else self.on_fist_standby
+                if callback:
+                    threading.Thread(target=callback, daemon=True).start()
+            return (detected if detected == wanted else None), self.progress
 
     def _worker_loop(self):
         """Dedicated background detection worker (~15 FPS target)."""

@@ -121,6 +121,9 @@ class Vision:
         g, p = self.sentry.get_feedback()
         return {"OPEN_PALM": "palm", "CLOSED_FIST": "fist"}.get(g), p
 
+    def hand_in_view(self):
+        return bool(self.sentry) and time.monotonic() - self.sentry.hand_seen_at < .4
+
     def palm_raised(self):
         return bool(self.sentry and self.sentry.is_alive() and self.sentry.is_palm_raised())
 

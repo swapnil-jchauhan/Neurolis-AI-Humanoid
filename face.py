@@ -329,6 +329,8 @@ class FaceUI:
         self._level = self._bright = 0.0
         self.mic = self._mic = 0.0
         self.gesture, self.gesture_p, self._gest = "palm", 0.0, 0.0
+        self.gesture_label, self._ring, self._grow = "", False, 0.0
+        self._mix_key = self._mix = None
         self.hint_on, self._hint = True, 0.0
         self.pulse_hint = False
         self.no_blink = False                # staring contest
@@ -383,9 +385,15 @@ class FaceUI:
         with self.lock:
             self.sub = (text or "", who)
 
-    def set_gesture(self, kind, progress):
-        """kind 'palm' or 'fist'; progress 0..1 while it is being held."""
-        self.gesture, self.gesture_p = kind, progress
+    def set_gesture(self, kind, progress, label=""):
+        """kind 'palm' or 'fist'; progress 0..1 while it is held. A label brings the ring up even before any progress."""
+        with self.lock:
+            self.gesture_p = progress
+            if progress or label:
+                self.gesture, self.gesture_label = kind, label
+            self._ring = bool(progress or label)
+            if not self._ring and self._grow < .05:
+                self.gesture = "palm"
 
     def start_evil(self, on_done=None):
         with self.lock:
@@ -582,6 +590,7 @@ class FaceUI:
             want = 1.0 if self.sub[0] else 0.0
             self._sub_a += (want - self._sub_a) * (1 - math.exp(-dt * (14 if want else 5)))
             self._gest += (self.gesture_p - self._gest) * (1 - math.exp(-dt * 16))
+            self._grow += (self._ring - self._grow) * (1 - math.exp(-dt * (16 if self._ring else 7)))
             hint = 0 if self.evil.active else (1.0 if self.hint_on else 0.0)
             self._hint += (hint - self._hint) * (1 - math.exp(-dt * 6))
 
@@ -729,7 +738,7 @@ class FaceUI:
         """Alpha-blend a 0..1 sprite centred on x, y."""
         h, w = max(2, int(spr.shape[0] * scale)), max(2, int(spr.shape[1] * scale))
         x0, y0 = int(x - w / 2), int(y - h / 2)
-        a, b, c, d = max(0, x0), max(0, y0), min(W, x0 + w), min(H, y0 + h)
+        a, b, c, d = max(0, x0), max(0, y0), min(img.shape[1], x0 + w), min(img.shape[0], y0 + h)
         if c <= a or d <= b or alpha <= .01:
             return
         s = cv2.resize(spr, (w, h), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
@@ -755,28 +764,50 @@ class FaceUI:
                 poly([(x0 + 27, -76), (x0 + 27 + wd, -76), (x0 + wd - 27, 66), (x0 - 27, 66)], (26, 62, 88))
         poly([(-50, -50), (50, -50), (50, -30), (-50, -30)], c)
 
-    def _text_image(self, text, who):
-        size = 34 if who == "robot" else 27
+    def _text_image(self, text, who, k):
+        size = int((34 if who == "robot" else 27) * k)
         f = font(size, text)
         lines, cur = [], ""
         for word in text.split():
-            if cur and f.getlength(cur + " " + word) > 860:
+            if cur and f.getlength(cur + " " + word) > 860 * k:
                 lines.append(cur); cur = word
             else:
                 cur = (cur + " " + word).strip()
         lines = (lines + [cur])[-2:]
         lh = int(size * 1.28)
-        w = min(W, int(max(f.getlength(ln) for ln in lines)) + 60) // 2 * 2
-        im = Image.new("L", (w, lh * len(lines) + 16))
+        w = min(int(W * k), int(max(f.getlength(ln) for ln in lines) + 60 * k))
+        im = Image.new("L", (w, lh * len(lines) + int(16 * k)))
         d = ImageDraw.Draw(im)
         for i, ln in enumerate(lines):
-            d.text((w / 2, 6 + i * lh), ln, font=f, fill=255, anchor="ma")
+            d.text((w // 2, 6 * k + i * lh), ln, font=f, fill=255, anchor="ma")
         a = np.asarray(im, np.float32) / 255
-        shadow = cv2.GaussianBlur(a, (0, 0), 7)
+        shadow = cv2.GaussianBlur(a, (0, 0), 7 * k)
         return a[..., None], np.clip(shadow * 1.5, 0, .85)[..., None]
 
-    def render(self):
-        """Paint the current state into self.frame (RGB) and return it."""
+    def render(self, size=(W, H)):
+        """Paint the current state (RGB). The face is drawn at 1024x600 and enlarged to `size`; text and the hold ring are
+        then drawn at full resolution, so they stay sharp on any screen."""
+        img = self._render_face()
+        ww, wh = size
+        if (ww, wh) != (W, H):
+            fit, fill = min(ww / W, wh / H), max(ww / W, wh / H)
+            k = fill if fill / fit < 1.1 else fit               # nearly the same shape: trim a sliver rather than add bars
+            big = cv2.resize(img, (round(W * k), round(H * k)), interpolation=cv2.INTER_LINEAR)
+            bh, bw = big.shape[:2]
+            y, x = max(0, (bh - wh) // 2), max(0, (bw - ww) // 2)
+            big = big[y:y + wh, x:x + ww]
+            top, left = (wh - big.shape[0]) // 2, (ww - big.shape[1]) // 2
+            img = np.ascontiguousarray(big)
+            if top or left:
+                img = cv2.copyMakeBorder(big, top, wh - big.shape[0] - top, left, ww - big.shape[1] - left, cv2.BORDER_CONSTANT,
+                                         value=(0, 0, 0) if self.evil.armor_on else BG)
+            self._draw_hud(img, self.t, fit)
+        else:
+            self._draw_hud(img, self.t, 1.0)
+        self.frame = img
+        return img
+
+    def _render_face(self):
         x = self.x
         t = self.t
         ev = self.evil
@@ -825,57 +856,63 @@ class FaceUI:
             c = rgb(col) if col else tuple(self.color)
             pop = smooth(u * 6)
             self._blend(img, BITS[kind], px + 8 * math.sin(born * 9 + u * 5), py, size * pop, c, (1 - smooth((u - .6) / .4)) * .95)
-        self._draw_hud(img, t)
-        if ev.active:
-            img = ev.glitch(img, t)
-        self.frame = img
-        return img
+        return ev.glitch(img, t) if ev.active else img
 
-    def _draw_hud(self, img, t):
-        cyan = self.color
-        p = self._gest
-        if self._hint > .02 or p > .02:
+    def _draw_hud(self, img, t, k):
+        """k: screen pixels per design pixel. The bottom edge and the centre are the anchors."""
+        sh, sw = img.shape[:2]
+        p, grow = self._gest, self._grow
+        if self._hint > .02 or grow > .02:
             kind = self.gesture
-            grow = smooth(p * 3)
-            cx, cy = lerp(966, 512, grow), lerp(546, 505, grow)
-            r = lerp(22, 52, grow)
+            cx, cy = lerp(sw - 58 * k, sw / 2, grow), sh - lerp(54, 122, grow) * k
+            r = lerp(22, 56, grow) * k
             a = lerp((.75 + .25 * math.sin(t * 3)) if self.pulse_hint else .34, 1, grow) * max(self._hint, grow)
-            col = (255, 90, 110) if kind == "fist" and grow > .3 else tuple(lerp(np.array(cyan), 255, .25))
+            col = tuple(int(v) for v in ((255, 90, 110) if kind == "fist" and grow > .3 else lerp(np.array(self.color), 255, .25)))
             if grow > .05:
-                cv2.circle(img, (int(cx), int(cy)), int(r + 8), (6, 12, 24), -1, cv2.LINE_AA)
-                cv2.circle(img, (int(cx), int(cy)), int(r), (32, 48, 66), 6, cv2.LINE_AA)
-                cv2.ellipse(img, (int(cx), int(cy)), (int(r), int(r)), -90, 0, 360 * min(1, p), tuple(int(v) for v in col), 7,
-                            cv2.LINE_AA)
-            self._blend(img, ICONS[kind], cx, cy, r * (1.25 if grow > .05 else 1.9) / 96 * lerp(1, 1, grow), col, a)
+                at = (int(cx * 16), int(cy * 16))
+                cv2.circle(img, at, int((r + 9 * k) * 16), (6, 12, 24), -1, cv2.LINE_AA, 4)
+                cv2.circle(img, at, int(r * 16), (38, 56, 76), int(8 * k), cv2.LINE_AA, 4)
+                if p > .01:
+                    arc = np.radians(np.linspace(-90, -90 + 360 * min(1, p), max(2, int(72 * p))))
+                    pts = np.round(np.stack([cx + r * np.cos(arc), cy + r * np.sin(arc)], 1) * 16).astype(np.int32)[None]
+                    cv2.polylines(img, pts, False, col, int(10 * k), cv2.LINE_AA, 4)
+            self._blend(img, ICONS[kind], cx, cy, r * (1.25 if grow > .05 else 1.9) / 96, col, a)
         with self.lock:
-            sub = self.sub
-        if sub[0] and sub != self._sub_key:
-            self._sub_key, self._sub_img = sub, self._text_image(*sub)
-        if self._sub_img is not None and self._sub_a > .02 and p < .15:
+            sub, label = self.sub, self.gesture_label
+        if label and grow > .3:                                 # while a hand is up, the line under the ring is about the hand
+            sub, shown = (label, "robot"), grow
+        else:
+            shown = self._sub_a if grow < .3 else 0
+        if sub[0] and (sub, k) != self._sub_key:
+            self._sub_key, self._sub_img = (sub, k), self._text_image(*sub, k)
+        if self._sub_img is not None and shown > .02:
             ink, shadow = self._sub_img
             h, w = ink.shape[:2]
-            y, x0 = H - h - 12, (W - w) // 2
+            y, x0 = sh - h - int(12 * k), (sw - w) // 2
             box = img[y:y + h, x0:x0 + w]
-            roi = box.astype(np.float32)
-            roi *= 1 - shadow * self._sub_a
-            col = np.array((150, 172, 190) if self._sub_key[1] != "robot" else (255, 226, 190) if self.evil.active else (240, 250, 255),
-                           np.float32)
-            roi += (col - roi) * ink * self._sub_a
-            box[:] = roi.astype(np.uint8)
+            col = (150, 172, 190) if self._sub_key[0][1] != "robot" else (255, 226, 190) if self.evil.active else (240, 250, 255)
+            key = (self._sub_key, round(shown, 2), col)
+            if key != self._mix_key:                            # only while fading; a line that is simply up costs two 8-bit ops
+                s = key[1]
+                keep = (1 - shadow * s) * (1 - ink * s)
+                self._mix_key = key
+                self._mix = (np.repeat(keep * 255, 3, 2).astype(np.uint8), (ink * s * np.array(col, np.float32)).astype(np.uint8))
+            box[:] = cv2.add(cv2.multiply(box, self._mix[0], scale=1 / 255), self._mix[1])
         if self.debug:
             for i, ln in enumerate(str(self.debug() if callable(self.debug) else self.debug).split("\n")):
-                cv2.putText(img, ln, (12, 24 + i * 20), cv2.FONT_HERSHEY_SIMPLEX, .5, (150, 200, 210), 1, cv2.LINE_AA)
+                cv2.putText(img, ln, (int(12 * k), int((24 + i * 20) * k)), cv2.FONT_HERSHEY_SIMPLEX, .5 * k, (150, 200, 210), max(1, int(k)), cv2.LINE_AA)
 
     # ---- window
 
     def run(self, fps=60):
         """Open the window and run until stop(). Must be called from the main thread."""
         os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+        os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")     # else Windows display scaling blurs him
         import pygame
         cv2.setNumThreads(2)                        # more only steals cores from the camera and the ears
         pygame.display.init()
         pygame.display.set_caption("Neurolis")
-        screen = pygame.display.set_mode((W, H), pygame.SCALED | (pygame.FULLSCREEN if self.fullscreen else pygame.RESIZABLE))
+        pygame.display.set_mode((0, 0), pygame.FULLSCREEN) if self.fullscreen else pygame.display.set_mode((W, H), pygame.RESIZABLE)
         pygame.mouse.set_visible(not self.fullscreen)
         self.running, last = True, time.perf_counter()
         self.fps = float(fps)
@@ -890,7 +927,9 @@ class FaceUI:
                     elif e.type == pygame.KEYDOWN and self.on_key:
                         self.on_key(pygame.key.name(e.key))
                 self.step(dt)
-                screen.blit(pygame.image.frombuffer(self.render(), (W, H), "RGB"), (0, 0))
+                screen = pygame.display.get_surface()       # a new one after a resize
+                size = screen.get_size()
+                screen.blit(pygame.image.frombuffer(self.render(size), size, "RGB"), (0, 0))
                 pygame.display.flip()
                 time.sleep(max(0, 1 / fps - (time.perf_counter() - now)))
         finally:

@@ -13,7 +13,11 @@ from google.genai import types
 
 import persona
 
-MODEL, VOICE = "gemini-live-1", "en-us-elio"
+VOICE = "en-us-elio"
+# (model, web search). Each model and search have quotas of their own; on the free tier gemini-live-1 allows 20 sessions
+# a day, gemini-4-live has no daily limit. When one is used up he moves down a step without anybody noticing.
+LADDER = (("gemini-live-1", True), ("gemini-live-1", False), ("gemini-4-live", True), ("gemini-4-live", False))
+RETRY_TOP = 3600                    # seconds before trying the favourite again
 
 
 class Brain:
@@ -35,6 +39,7 @@ class Brain:
         self.leave = False              # move to a new connection at the next quiet moment
         self.spoke = False              # audio arrived since the last turn began
         self.handle = None
+        self.rung, self.rung_at = 0, 0.0
         self.loop = asyncio.new_event_loop()
         self.box, self.wake = asyncio.Queue(), asyncio.Event()
         threading.Thread(target=self._thread, daemon=True, name="Brain").start()
@@ -113,12 +118,15 @@ class Brain:
 
     # ---- the session
 
+    def _persona(self):
+        return persona.EVIL if self.evil else persona.NORMAL if LADDER[self.rung][1] else persona.OFFLINE_NORMAL
+
     def _config(self):
         return {
             "response_modalities": ["AUDIO"],
             "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": VOICE}}},
-            "system_instruction": persona.EVIL if self.evil else persona.NORMAL,
-            "tools": persona.TOOLS,
+            "system_instruction": self._persona(),
+            "tools": persona.TOOLS if LADDER[self.rung][1] else persona.TOOLS[1:],
             "input_audio_transcription": {},
             "output_audio_transcription": {},
             "realtime_input_config": {"automatic_activity_detection": {"disabled": True}},
@@ -127,7 +135,7 @@ class Brain:
         }
 
     async def _main(self):
-        client, fails = None, 0
+        client, fails, spent = None, 0, 0           # spent: ladder steps refused in a row
         while True:
             if not self.wanted:
                 self.wake.clear()
@@ -138,15 +146,17 @@ class Brain:
                 fails = 0
                 continue
             began = time.monotonic()
+            if self.rung and began - self.rung_at > RETRY_TOP:
+                self.rung, self.handle = 0, None
             try:
                 if not self.key:
                     raise RuntimeError("no GEMINI_API_KEY in .env")
                 client = client or genai.Client(api_key=self.key, http_options={"api_version": "v1beta"})
-                link = client.aio.live.connect(model=MODEL, config=self._config())
+                link = client.aio.live.connect(model=LADDER[self.rung][0], config=self._config())
                 session = await asyncio.wait_for(link.__aenter__(), 8)
                 try:
                     self.online, self.busy, self.stale, self.started = True, False, False, False
-                    self.on_event("online", None)
+                    self.on_event("online", "{}, search {}".format(LADDER[self.rung][0], "on" if LADDER[self.rung][1] else "off"))
                     await self._session(session)
                 finally:
                     self.online = False
@@ -156,6 +166,12 @@ class Brain:
                 reason = f"{type(e).__name__}: {str(e).replace(self.key or '~', '<key>')[:200]}"
                 if time.monotonic() - began < 5:
                     self.handle = None              # a bad resumption handle must not lock us out forever
+            if "quota" in reason:
+                spent = spent + 1 if time.monotonic() - began < 20 else 1
+                self.rung, self.rung_at, self.handle = (self.rung + 1) % len(LADDER), time.monotonic(), None
+                if spent < len(LADDER):
+                    continue
+                spent = 0
             if not self.wanted:
                 continue
             fails = 0 if time.monotonic() - began > 20 else fails + 1
@@ -206,7 +222,7 @@ class Brain:
                 self.busy, open_turn = True, False
                 await s.send_realtime_input(activity_end=types.ActivityEnd())
             elif kind == "persona":
-                await s.send_context_update(system_instruction=persona.EVIL if self.evil else persona.NORMAL)
+                await s.send_context_update(system_instruction=self._persona())
             elif kind == "answer":
                 (cid, name), result, silent, image = a
                 self.busy = self.busy or not silent

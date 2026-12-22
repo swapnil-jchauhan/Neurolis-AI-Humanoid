@@ -18,9 +18,9 @@
 
 | Do this | And he |
 | :--- | :--- |
-| ✋ Hold an open palm for 3 seconds | wakes up |
+| ✋ Hold up an open palm until the ring fills | wakes up |
 | Just talk, in English, Hindi or Hinglish | answers out loud; you can cut in while he talks |
-| ✊ Show a fist | stops talking at once; hold it for 3 seconds and he goes back to sleep |
+| ✊ Show a fist | stops talking at once; keep holding and he goes back to sleep |
 | "What am I holding?" | takes a photo and looks |
 | "Let's play rock paper scissors" (or a staring contest, or a science quiz) | plays |
 | Ask whether AI will take over the world | *...you were warned. Say "bring back Neurolis", or show the fist.* |
@@ -56,7 +56,7 @@ python listen.py --window --type # testing: also type what the visitor says
 With a keyboard attached: space wakes or sleeps him, `e` toggles the other one, `d` shows telemetry, escape quits. `python tune_mic.py` opens the microphone tuning studio.
 
 > [!TIP]
-> Before an exhibition, check the key's quota in AI Studio. A free key can run out during a busy day; he will say so out loud and keep retrying.
+> On a free key, `gemini-live-1` allows only 20 conversations a day. When it runs out he moves to `gemini-4-live` with the same voice, and goes without web search if that is used up too. For an exhibition, turn on billing in AI Studio (5,000 a day on the first paid tier).
 
 ## How it works
 
